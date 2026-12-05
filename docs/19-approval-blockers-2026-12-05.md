@@ -1,5 +1,12 @@
 # Blockers awaiting a human
 
+> **Superseded in part, the same day.** A legal and tax review came back on
+> 2026-12-05 and the owner recorded dispositions on all eight §3 items. Read
+> [`docs/21`](21-review-disposition-2026-12-05.md) with this document: it closes
+> one rule version, rejects one, sends eight back for redrafting, and opens work
+> — a second tax, a split trade-in policy — that is not listed below. The §1 and
+> §2 counts here are the state *before* that review.
+
 **Compiled 2026-12-05 against `main` at `6c3902d`.** Every item below needs a
 person to approve, verify or decide it. None of them is waiting on code.
 

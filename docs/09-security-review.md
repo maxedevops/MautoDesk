@@ -118,12 +118,39 @@ user holding *some* inventory permission is still refused if it is the wrong one
 a user with none can sign in and do nothing, and permissions granted in one
 tenant confer nothing in another.
 
-### F-8 — Rate limiter partitions are in-process · **OPEN, accepted for now**
+### F-8 — Rate limiter partitions are in-process · **ACCEPTED, with a named trigger**
 
-With more than one instance, an attacker gets N times the budget. Correct at one
-instance, which is the launch topology. The seam for a Valkey-backed distributed
-limiter is `RateLimiting.cs` alone. **Revisit before scaling past one instance** —
-not before.
+With more than one instance, an attacker gets N times the budget, and the state
+resets on every container restart. Correct at one instance, which is the launch
+topology. The seam for a Valkey-backed distributed limiter is `RateLimiting.cs`
+alone.
+
+**Owner disposition, 2026-12-05** (docs/21 §8): accepted, with the risk stated
+concretely rather than generically. What a multiplied budget exposes in *this*
+product is not abstract traffic:
+
+- **Inventory and VIN scraping** by competitors or aggregators past the crawl
+  limit.
+- **Metered third-party lookups** — vehicle history, valuation, credit
+  pre-qualification — where each unchecked call costs money.
+- **Lead and appointment forms**, where automated spam pollutes the CRM and can
+  trigger outbound SMS or email.
+
+So the thresholds should not be uniform: keep them loose on public inventory
+browsing and **much stricter on write-heavy or paid-API endpoints**.
+
+**Trigger for re-evaluation — a mandatory blocker, not a reminder.** Before
+enabling horizontal auto-scaling, deploying a second replica, or moving to
+stateless compute, the limiter moves to a shared store. The owner's proposed
+guard is the right shape, because it turns a silent degradation into a loud one:
+
+```
+if environment == "production" and instance_count > 1 and store == "memory":
+    fail to start
+```
+
+A rate limiter that is quietly wrong looks exactly like a rate limiter that is
+working.
 
 ### F-9 — No MFA recovery path · **CLOSED**
 
@@ -137,7 +164,7 @@ other. See `docs/08-authentication.md` §9 for the reasoning and
 The control no longer lacks a relief valve, and no administrator needs the
 ability to switch off someone's second factor over the phone.
 
-### F-10 — `RISK-SEC-001`: no hardware-backed KMS · **OPEN, known**
+### F-10 — `RISK-SEC-001`: no hardware-backed KMS · **OPEN — deferred blocker**
 
 The envelope-encryption master key lives in the platform secret store because
 DigitalOcean has no managed KMS. Compensating controls are real (per-record data
@@ -145,10 +172,18 @@ keys, tenant + record id bound as AAD, rotation runbook, restricted access), but
 this remains a finding to close before a customer security review.
 `IDataKeyProvider` makes it a provider swap.
 
-### F-11 — xUnit 2.9.3 is marked deprecated · **OPEN, low**
+**Owner disposition, 2026-12-05** (docs/21 §8): deferred, and **recorded as a
+blocker rather than an accepted risk** — explicitly not to be left unfixed. It
+must be closed **before enterprise scale and sale**, which is also when the first
+customer security questionnaire will ask about it. Deferred is not the same as
+accepted, and this one is deferred.
+
+### F-11 — xUnit 2.9.3 is marked deprecated · **ARCHIVED**
 
 `dotnet list package --deprecated` flags it as Legacy in favour of xunit.v3. No
-vulnerability; a maintenance item.
+vulnerability; a maintenance item. **Archived by owner disposition 2026-12-05**
+(docs/21 §8) — it is not tracked as a finding. It will resurface as an ordinary
+dependency bump if it ever carries a vulnerability.
 
 ---
 

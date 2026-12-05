@@ -349,5 +349,7 @@ approval path — which used to head this list — are done.
 | `docs/16-oklahoma-tax-research.md` | The tax field matrix: every rule-set field, its source, and the two engine changes this surfaced |
 | `docs/17-approval-path.md` | How an approval is recorded, what `rulekeeper` checks first, and why it is a tool rather than an endpoint |
 | `docs/18-gray-state-and-tax-bands.md` | The GRAY state, banded tax rates, the approval register and `taxkeeper`: what each fixed, and what each deliberately did not |
+| `docs/21-review-disposition-2026-12-05.md` | The second Oklahoma review: what it settles, what it sends back for redrafting, the 1.25% motor vehicle sales tax nobody had modelled, and the owner's dispositions. **Read with `docs/19`, which it supersedes in part** |
+| `docs/20-merged-pr-review-pack.md` | A reading guide to the four pull requests merged with CI as the only reviewer: what each changed, which files carry the risk, and what an hour should be spent on |
 | `docs/19-approval-blockers-2026-12-05.md` | Every blocker waiting on a person, grouped by who must settle it: 20 for an Oklahoma attorney, 10 for a CPA, 8 for the product owner, and the federal work nobody is engaged for. A point-in-time reading — `compliance.pending_approval` is authoritative |
 | `CLAUDE.md` | Working agreements and hard rules for anyone changing the code |
