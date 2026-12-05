@@ -349,4 +349,5 @@ approval path — which used to head this list — are done.
 | `docs/16-oklahoma-tax-research.md` | The tax field matrix: every rule-set field, its source, and the two engine changes this surfaced |
 | `docs/17-approval-path.md` | How an approval is recorded, what `rulekeeper` checks first, and why it is a tool rather than an endpoint |
 | `docs/18-gray-state-and-tax-bands.md` | The GRAY state, banded tax rates, the approval register and `taxkeeper`: what each fixed, and what each deliberately did not |
+| `docs/19-approval-blockers-2026-12-05.md` | Every blocker waiting on a person, grouped by who must settle it: 20 for an Oklahoma attorney, 10 for a CPA, 8 for the product owner, and the federal work nobody is engaged for. A point-in-time reading — `compliance.pending_approval` is authoritative |
 | `CLAUDE.md` | Working agreements and hard rules for anyone changing the code |
