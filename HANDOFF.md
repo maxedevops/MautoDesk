@@ -248,6 +248,7 @@ they are the sort of thing that costs an afternoon.
 
 | Gotcha | Detail |
 | --- | --- |
+| **A green `pnpm audit` is a point-in-time claim, not a property** | `pnpm audit --audit-level moderate` gates the frontend job, and advisories are published against dependencies that have not changed. The build went from green on 15 November to **26 advisories** on 4 December with not one commit in between. When CI fails on this after a quiet period, nothing regressed — the world moved. Fix it by raising the direct pin where the advisory is against a direct dependency, and by bumping the *parent* where it is transitive: `@tailwindcss/oxide` dropped its `tar` dependency entirely between 4.1 and 4.3, which cleared 20 advisories without an override that crossed a major |
 | **Production rate limits break test suites** | 10 auth attempts per 15 minutes per IP is correct and hostile to anything automated from one address. Limits are configurable with **production values as defaults**; the integration fixture and CI raise them, and `RateLimitingTests` lowers one to prove the limiter fires |
 | **The E2E account must start unenrolled** | The suite enrols MFA and captures the secret from the screen — it cannot know an existing one. Reset with `db/tests/reset-e2e-account.sql` or re-run `db/seed/e2e.sql` |
 | **`dependencies` does not apply `storageState`** | In Playwright it only *orders* projects. Without `use.storageState` the authenticated tests run signed out and fail with "element not found" |

@@ -516,9 +516,20 @@ jobs:
         if: matrix.language == 'csharp'
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
-      - uses: github/codeql-action/init@v3
+      # v4, because v3 is deprecated this month: the changelog entry for 4.31.3
+      # says "CodeQL Action v3 will be deprecated in December 2026", and v3 has
+      # been logging a warning for anyone who could be on v4 since October 2025.
+      #
+      # A version bump and nothing else, for this workflow. The only inputs used
+      # here are `languages` and `queries`, both of which v4 still takes, and
+      # `autobuild` still exists at v4 — checked against the action's own
+      # action.yml at the tag rather than assumed. The v4 line's one behavioural
+      # change is that it runs on Node.js 24 ("[v4+ only]", changelog 4.30.7),
+      # which GitHub-hosted runners supply. The inputs v4 removed, `add-snippets`
+      # and the old `upload` behaviour, were never used here.
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
-      - uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/autobuild@v4
+      - uses: github/codeql-action/analyze@v4
