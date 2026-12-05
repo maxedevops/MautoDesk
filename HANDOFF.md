@@ -5,14 +5,17 @@ inventory writes, photo uploads, audit-ledger writes, PII log redaction, the
 DealerOS compliance/lending/titling schema, API idempotency, the outbox
 dispatcher, the deal and regulatory engines, the GRAY state, banded tax rates,
 and both approval paths · backend green (278 unit, 21 architecture), frontend
-unit green (95) · zero known dependency vulnerabilities
+unit green (95) · `pnpm audit` clean as of 2026-12-05
 
-**This document describes `main`.** As of 2026-11-15 everything in it is merged:
-[#1](https://github.com/maxedevops/MautoDesk/pull/1) — the DealerOS schema, both
-engines, the Oklahoma packs and the first working CI workflow — and
-[#2](https://github.com/maxedevops/MautoDesk/pull/2) — the approval path, the
-archived tax statutes and the scoped counsel engagement — landed as `f7a69e3`
-and `28af9c4`. No branch holds work this document does not cover.
+**This document describes `main`.** As of 2026-12-05 everything in it is merged,
+across four pull requests: [#1](https://github.com/maxedevops/MautoDesk/pull/1) — the DealerOS schema, both
+engines, the Oklahoma packs and the first working CI workflow — as `f7a69e3`;
+[#2](https://github.com/maxedevops/MautoDesk/pull/2) — the approval path, the archived tax statutes and the
+scoped counsel engagement — as `28af9c4`; [#4](https://github.com/maxedevops/MautoDesk/pull/4) — the GRAY state,
+banded tax, the approval register and `taxkeeper` — as `b541a0b`; and
+[#5](https://github.com/maxedevops/MautoDesk/pull/5) — CodeQL v4 and 26 dependency advisories that arrived with
+no commit in between — as `6c3902d`. No branch holds work this document does not
+cover.
 
 > **One piece of history worth carrying.** CI had **never once executed** in this
 > repository before #1: a quoting corruption meant the workflow did not parse, so

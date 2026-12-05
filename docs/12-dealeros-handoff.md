@@ -7,7 +7,13 @@ both engines, the Oklahoma packs, the repaired CI workflow) and
 path, the archived tax statutes, the counsel engagement). Both were green on
 every check at merge. The branch was `claude/dealeros-architecture-eval-c07dce`,
 worked in a worktree, on a `main` that stopped at `V0009`.
-**Written:** 2026-08-22. **Revised:** 2026-11-15.
+
+Two later pull requests continue the record: [#4](https://github.com/maxedevops/MautoDesk/pull/4) as `b541a0b`
+(the GRAY state, banded tax, the approval register, `taxkeeper` — written up in
+[`docs/18`](18-gray-state-and-tax-bands.md)) and [#5](https://github.com/maxedevops/MautoDesk/pull/5) as
+`6c3902d` (CodeQL v4, and 26 dependency advisories that appeared while the
+repository sat untouched).
+**Written:** 2026-08-22. **Revised:** 2026-12-05.
 
 This document is the **record of how that work landed** — what it contains, the
 defects it fixed, and the traps it left behind. For the current state of the
@@ -342,8 +348,8 @@ do not invent an API.
 
 ## 10. Honest limitations
 
-- **Merged, reviewed by CI, not reviewed by a human.** Two pull requests, green
-  on every check, squash-merged to `main`. No person has read either diff.
+- **Merged, reviewed by CI, not reviewed by a human.** Four pull requests, green
+  on every check, squash-merged to `main`. No person has read any of the diffs.
 - **The intermittent test is fixed, not proven.** `Two_evaluations_of_an_unchanged_deal_agree`
   failed three times across many runs. The cause was identified (§6, rows 3–4) and
   it has not recurred in ten consecutive solution runs — but it failed rarely
@@ -371,4 +377,12 @@ do not invent an API.
   `autobuild` and `analyze` all still exist at `v4` with the `languages` input
   this workflow uses. Checked against the action.yml files at the tag rather
   than assumed a second time.
+- **Six GitHub Actions are a major or more behind**, and none is on a
+  deprecation clock: `actions/checkout` (v4 → v7), `actions/setup-node`
+  (v4 → v7), `actions/setup-dotnet` (v4 → v6), `actions/upload-artifact`
+  (v4 → v7), `pnpm/action-setup` (v4 → v6) and `gitleaks/gitleaks-action`
+  (v2 → v3). Worth its own pass, and worth doing one at a time — six major bumps
+  in one pull request produce a red build nobody can attribute. The gitleaks one
+  wants reading before bumping: it gates the secret scan, so a silent change in
+  what it scans is worse than being behind.
 - **`RISK-SEC-001` is still open.** No managed KMS.
