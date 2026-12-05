@@ -363,7 +363,12 @@ do not invent an API.
   `V0013` carries the authorised-inspector and certification changes. The
   four-dollar fee, the notification naming an inspector, and the NAICS
   rental-establishment exemption are all recorded as `NOT CHECKED BY THIS RULE`.
-- **CodeQL Action v3 is deprecated in December 2026.** The v3→v4 bump changes
-  default build-mode behaviour, so it wants its own change rather than riding
-  along with something else.
+- ~~CodeQL Action v3 is deprecated in December 2026.~~ **Done**, on its own, as
+  this entry asked. One correction to what it claimed: the v3→v4 bump does
+  **not** change default build-mode behaviour. That was a prediction, and the
+  action's own changelog does not support it — the only v4-line behavioural note
+  is `[v4+ only] The CodeQL Action now runs on Node.js v24`, and `init`,
+  `autobuild` and `analyze` all still exist at `v4` with the `languages` input
+  this workflow uses. Checked against the action.yml files at the tag rather
+  than assumed a second time.
 - **`RISK-SEC-001` is still open.** No managed KMS.
