@@ -188,7 +188,8 @@ jobs:
         env:
           PGPASSWORD: devpw
         run: |
-          psql -h localhost -U postgres -d mautodesk -v ON_ERROR_STOP=1                -f db/tests/audit_chain_linkage.sql
+          psql -h localhost -U postgres -d mautodesk -v ON_ERROR_STOP=1 \
+               -f db/tests/audit_chain_linkage.sql
 
       # Migrations are forward-only and must apply cleanly to an already-migrated
       # database. Re-running catches a non-idempotent seed or a missing guard.

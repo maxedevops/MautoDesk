@@ -150,7 +150,31 @@ begin
   end;
 
   ---------------------------------------------------------------------------
-  raise notice '--- 4. The definer role holds a read and nothing more ---';
+  raise notice '--- 4. An empty partition verifies, and does not page anyone ---';
+
+  -- The other side of check 3. Refusing when the view may be obscured is right;
+  -- refusing for a tenant that simply has no events yet would make the scheduled
+  -- monitor in docs/03 alert on every new dealership. Run as a role RLS does not
+  -- constrain, zero rows means zero rows.
+  begin
+    select count(*) into n
+      from audit.verify_chain('dddddddd-0000-4000-8000-00000000000e'::uuid);
+    if n <> 0 then
+      failures := failures + 1;
+      raise warning 'FAIL: an empty partition reported % break(s)', n;
+    else
+      raise notice 'PASS: an empty partition verifies without raising';
+    end if;
+  exception when insufficient_privilege then
+    failures := failures + 1;
+    raise warning
+      'FAIL: verify_chain refused to answer about a partition that is genuinely '
+      'empty and fully visible. A tenant with no audit events yet is not a '
+      'broken chain, and a monitor that throws on one gets switched off.';
+  end;
+
+  ---------------------------------------------------------------------------
+  raise notice '--- 5. The definer role holds a read and nothing more ---';
 
   if has_table_privilege('mautodesk_auditchain', 'audit.event', 'INSERT')
      or has_table_privilege('mautodesk_auditchain', 'audit.event', 'UPDATE')

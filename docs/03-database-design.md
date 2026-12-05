@@ -178,6 +178,13 @@ INSERT` trigger under a per-tenant advisory lock (so concurrent inserts cannot c
 predecessor). `UPDATE` and `DELETE` are revoked *and* blocked by trigger. `audit.verify_chain(tenant)`
 walks a chain and returns any break; it runs on a schedule and alerts.
 
+As of `V0018` it can also *raise* `insufficient_privilege`, and a caller must treat that as a third
+outcome rather than a failure to retry. Zero rows from a tamper detector means "verified" only if
+the detector could actually see the partition, and under FORCE RLS an invisible partition reads as
+empty rather than erroring. So it refuses to answer when it sees nothing *and* row-level security is
+being applied to the caller. A genuinely empty partition read by an unconstrained role still
+verifies — a tenant with no events yet is not a broken chain.
+
 Append-only alone proves the application did not modify history. Chaining also detects modification
 that bypassed the application — which is the threat model that matters after a database compromise.
 

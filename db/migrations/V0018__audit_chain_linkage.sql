@@ -201,6 +201,19 @@ comment on function audit.chain_event() is
 --    tenant session ask about another tenant's chain, trading a false negative
 --    for a cross-tenant leak. Instead it now REFUSES to answer about a partition
 --    in which it can see nothing: an empty answer is never silently a pass.
+--
+--    But "I can see nothing" and "there is nothing" are different facts, and
+--    only one of them is a reason to refuse. A brand-new tenant has no audit
+--    events, and its chain is vacuously intact; docs/03 says to run this on a
+--    schedule and alert on any returned row, so a version that threw for every
+--    quiet tenant would be a monitor that cries wolf until someone turns it off.
+--
+--    row_security_active() separates the two. When RLS is not being applied to
+--    the caller for this table, zero rows means the partition is genuinely
+--    empty, and empty verifies. When RLS IS being applied, zero rows is
+--    ambiguous and it raises. A role with full sight of an empty partition gets
+--    a spurious refusal, which is the direction worth erring in: a tamper
+--    detector may be too loud, never too quiet.
 --------------------------------------------------------------------------------
 drop function if exists audit.verify_chain(uuid);
 
@@ -214,12 +227,13 @@ begin
     from audit.event e
    where e.tenant_id is not distinct from p_tenant_id;
 
-  if v_visible = 0 then
+  if v_visible = 0 and row_security_active('audit.event'::regclass) then
     raise exception
-      'audit.verify_chain: no rows of this partition are visible to %, so there '
-      'is nothing to verify. The partition is empty, or row level security hides '
-      'it from this role. Either way this is NOT a clean chain — it is the '
-      'absence of a check. Run it as a role that can read the partition.',
+      'audit.verify_chain: no rows of this partition are visible to %, and row '
+      'level security is being applied to this role, so it cannot be told '
+      'whether the partition is empty or merely hidden. That is NOT a clean '
+      'chain — it is the absence of a check. Run it as a role that can read the '
+      'partition.',
       current_user
       using errcode = 'insufficient_privilege';
   end if;
@@ -241,8 +255,11 @@ comment on function audit.verify_chain(uuid) is
   'Returns one row per break in the hash chain for a partition; zero rows means '
   'verified. SECURITY INVOKER on purpose: a definer version could be asked about '
   'another tenant. As of V0018 it RAISES rather than returning zero rows when it '
-  'can see nothing, because "I could not look" and "I looked and it was fine" '
-  'must not be the same answer from a tamper detector.';
+  'can see nothing AND row level security is being applied to the caller, '
+  'because "I could not look" and "I looked and it was fine" must not be the '
+  'same answer from a tamper detector. An empty partition read by a role that '
+  'RLS does not constrain still verifies, so a tenant with no events yet does '
+  'not page anyone.';
 
 --------------------------------------------------------------------------------
 -- 4. Assert what was just built, because a privilege nobody checks is a

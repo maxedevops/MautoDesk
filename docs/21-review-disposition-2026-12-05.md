@@ -328,7 +328,12 @@ write a platform-scope audit event at all. The defect was preventive, not live:
 the trap waiting for whoever first granted that write and forgot the matching
 read. `V0018` removes the trap rather than patching a role, and it also fixes
 the same defect's other half — `verify_chain()` used to return zero rows, and so
-report **healthy**, when run by a role that could see none of the partition.
+report **healthy**, when run by a role that could see none of the partition. It
+now raises instead, but only when it sees nothing *and* RLS is being applied to
+the caller: an empty partition and a hidden one are different facts, and only
+one of them is a reason to refuse. A version that threw for every tenant with no
+events yet would be a scheduled monitor that cries wolf until someone turns it
+off, which is a slower route to the same unverified ledger.
 
 §3.6 is the one with real content rather than a deferral: in-memory rate limits
 multiply by the replica count and reset on restart, which in this product exposes
