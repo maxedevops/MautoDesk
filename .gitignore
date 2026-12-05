@@ -63,3 +63,6 @@ Thumbs.db
 tmp/
 scratch/
 *.log
+
+# Generated PDF deliverables rendered from docs/*.md (see docs/21). Not sources.
+/MautoDesk-*.pdf

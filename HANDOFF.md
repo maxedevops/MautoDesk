@@ -5,14 +5,17 @@ inventory writes, photo uploads, audit-ledger writes, PII log redaction, the
 DealerOS compliance/lending/titling schema, API idempotency, the outbox
 dispatcher, the deal and regulatory engines, the GRAY state, banded tax rates,
 and both approval paths · backend green (278 unit, 21 architecture), frontend
-unit green (95) · zero known dependency vulnerabilities
+unit green (95) · `pnpm audit` clean as of 2026-12-05
 
-**This document describes `main`.** As of 2026-11-15 everything in it is merged:
-[#1](https://github.com/maxedevops/MautoDesk/pull/1) — the DealerOS schema, both
-engines, the Oklahoma packs and the first working CI workflow — and
-[#2](https://github.com/maxedevops/MautoDesk/pull/2) — the approval path, the
-archived tax statutes and the scoped counsel engagement — landed as `f7a69e3`
-and `28af9c4`. No branch holds work this document does not cover.
+**This document describes `main`.** As of 2026-12-05 everything in it is merged,
+across four pull requests: [#1](https://github.com/maxedevops/MautoDesk/pull/1) — the DealerOS schema, both
+engines, the Oklahoma packs and the first working CI workflow — as `f7a69e3`;
+[#2](https://github.com/maxedevops/MautoDesk/pull/2) — the approval path, the archived tax statutes and the
+scoped counsel engagement — as `28af9c4`; [#4](https://github.com/maxedevops/MautoDesk/pull/4) — the GRAY state,
+banded tax, the approval register and `taxkeeper` — as `b541a0b`; and
+[#5](https://github.com/maxedevops/MautoDesk/pull/5) — CodeQL v4 and 26 dependency advisories that arrived with
+no commit in between — as `6c3902d`. No branch holds work this document does not
+cover.
 
 > **One piece of history worth carrying.** CI had **never once executed** in this
 > repository before #1: a quoting corruption meant the workflow did not parse, so
@@ -271,7 +274,7 @@ they are the sort of thing that costs an afternoon.
 | **A banded tax rate is not a percentage** | Oklahoma levies $20 on the first $1,500 of value plus 3.25% of the remainder, and rounds the tax to the nearest dollar while every other line rounds to the cent. `TaxRuleSet.StateRate` could not express it at all, so `schema_version` 2 adds `bands` and `taxRounding`. A flat band amount is charged in full the moment the base reaches the band — "or less" means a $900 car owes the whole twenty dollars, not a prorated twelve |
 | **A rule set carrying bands *and* a flat rate is refused** | That is two taxes, and picking one would be a guess about money on a contract. `TaxRuleSet.BandError` holds the one definition of a coherent band set; the engine and `taxkeeper` both consult it rather than each implementing it |
 | **A business-day calendar with no holidays is refused** | `BusinessDayCalendar.ForJurisdiction` throws on an empty set, because a deadline computed against it would be wrong on every holiday, silently. `US-OK` is seeded for 2026–2027 only, and every other jurisdiction is still empty. Use `WithNoHolidays` to say so deliberately |
-| **An INSERT without a SELECT forks the audit chain in silence** | `audit.chain_event()` runs BEFORE INSERT **as the calling role** and reads the previous row to compute `prev_hash`. `audit.event` is FORCE RLS, so a role that may INSERT but cannot SELECT gets **zero rows rather than an error** — `prev_hash` is NULL, the row claims to begin the chain, and `verify_chain()` reports the ledger broken at every such row. A ledger whose links are quietly absent still looks like evidence. Fixed and asserted for `mautodesk_rulekeeper`; **`mautodesk_app` has the same defect for platform-scope events**, latent only because nothing writes one yet — [`docs/17-approval-path.md`](docs/17-approval-path.md) §5 |
+| **An INSERT without a SELECT forks the audit chain in silence** | `audit.chain_event()` runs BEFORE INSERT **as the calling role** and reads the previous row to compute `prev_hash`. `audit.event` is FORCE RLS, so a role that may INSERT but cannot SELECT gets **zero rows rather than an error** — `prev_hash` is NULL, the row claims to begin the chain, and `verify_chain()` reports the ledger broken at every such row. A ledger whose links are quietly absent still looks like evidence. **Fixed at the trigger in `V0018`**: `audit.chain_event()` is SECURITY DEFINER, owned by a NOLOGIN role holding only SELECT, so the link no longer depends on the inserting role's visibility — every role at once, rather than one policy at a time. `verify_chain()` also used to report a partition it could not see as **healthy**, and now raises. Note the correction in [`docs/17`](docs/17-approval-path.md) §5: `mautodesk_app` could never write a platform-scope event in the first place, because the `FOR ALL` policy's `WITH CHECK` refuses `tenant_id is null` |
 | **`rulekeeper` writes nothing without `--commit`** | The default behaviour of a tool that can write the law is to print what it would do. Its connection string comes from `RULEKEEPER_CONNECTION` and never an argument, so a credential does not land in shell history or a process list, and the sign-off arrives as a **file** rather than a string |
 | **The dispatcher needs its own database password** | `mautodesk_dispatcher` is created by V0011 without one, exactly as `mautodesk_app` is. `alter role mautodesk_dispatcher with password 'devpw';`. Without `Outbox__ConnectionString` the API starts, logs a warning, and publishes nothing |
 | **The app connection cannot drain the outbox** | `app.outbox_message` is under RLS and `mautodesk_app` has no tenant in scope in a background loop, so it sees zero rows — forever, silently. This is why there is a second role, and `OutboxDispatcherTests` asserts it |
@@ -346,4 +349,7 @@ approval path — which used to head this list — are done.
 | `docs/16-oklahoma-tax-research.md` | The tax field matrix: every rule-set field, its source, and the two engine changes this surfaced |
 | `docs/17-approval-path.md` | How an approval is recorded, what `rulekeeper` checks first, and why it is a tool rather than an endpoint |
 | `docs/18-gray-state-and-tax-bands.md` | The GRAY state, banded tax rates, the approval register and `taxkeeper`: what each fixed, and what each deliberately did not |
+| `docs/21-review-disposition-2026-12-05.md` | The second Oklahoma review: what it settles, what it sends back for redrafting, the 1.25% motor vehicle sales tax nobody had modelled, and the owner's dispositions. **Read with `docs/19`, which it supersedes in part** |
+| `docs/20-merged-pr-review-pack.md` | A reading guide to the four pull requests merged with CI as the only reviewer: what each changed, which files carry the risk, and what an hour should be spent on |
+| `docs/19-approval-blockers-2026-12-05.md` | Every blocker waiting on a person, grouped by who must settle it: 20 for an Oklahoma attorney, 10 for a CPA, 8 for the product owner, and the federal work nobody is engaged for. A point-in-time reading — `compliance.pending_approval` is authoritative |
 | `CLAUDE.md` | Working agreements and hard rules for anyone changing the code |

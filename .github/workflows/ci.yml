@@ -178,6 +178,19 @@ jobs:
           psql -h localhost -U postgres -d mautodesk -v ON_ERROR_STOP=1 \
                -f db/tests/rulekeeper_grants.sql
 
+      # The hash chain is the one place where a defect is SILENT: a role that
+      # may INSERT but is covered by no SELECT policy reads zero rows instead of
+      # erroring, so the trigger writes prev_hash = NULL and the row claims to
+      # begin the chain. This builds exactly that role and proves the link holds
+      # anyway — and that a verifier which cannot look refuses rather than
+      # reporting the partition healthy.
+      - name: The audit chain links for a writer that cannot read it
+        env:
+          PGPASSWORD: devpw
+        run: |
+          psql -h localhost -U postgres -d mautodesk -v ON_ERROR_STOP=1 \
+               -f db/tests/audit_chain_linkage.sql
+
       # Migrations are forward-only and must apply cleanly to an already-migrated
       # database. Re-running catches a non-idempotent seed or a missing guard.
       - name: Re-apply migrations (idempotency)
