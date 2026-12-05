@@ -166,12 +166,18 @@ grant create on schema audit to mautodesk_auditchain;
 alter function audit.chain_event() owner to mautodesk_auditchain;
 revoke create on schema audit from mautodesk_auditchain;
 
--- A SECURITY DEFINER function should not be callable by anyone who happens to
--- have connected. Triggers do not re-check EXECUTE when they fire — the check
--- happens when the trigger is created — so the existing trigger is unaffected,
--- and a direct call by anybody else is refused. A plpgsql trigger function
--- called outside trigger context would error anyway; this makes it explicit.
-revoke all on function audit.chain_event() from public;
+-- EXECUTE is deliberately LEFT as it is, which is the opposite of the reflex.
+--
+-- The reflex is to revoke a SECURITY DEFINER function from PUBLIC. Here that
+-- would buy nothing and risk everything. Nothing, because a plpgsql TRIGGER
+-- function cannot be invoked outside trigger context at all — PostgreSQL
+-- rejects the call before a line of the body runs, so there is no surface to
+-- close. Everything, because if trigger firing were ever to re-check EXECUTE
+-- against the inserting role, revoking it would stop EVERY audit write in the
+-- system, and this migration has never been applied anywhere but CI.
+--
+-- A hardening step whose failure mode is "the ledger stops accepting rows" has
+-- to earn its place. This one cannot.
 
 comment on function audit.chain_event() is
   'SECURITY DEFINER since V0018, owned by mautodesk_auditchain. The predecessor '

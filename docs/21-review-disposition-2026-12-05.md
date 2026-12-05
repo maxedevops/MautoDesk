@@ -310,7 +310,7 @@ rather than to OSCN; **custody and canonical text both matter**, and
 | § | Decision | Status |
 | --- | --- | --- |
 | 3.1 | Attorney and CPA act as advisors, as needed | Recorded |
-| 3.2 | **Express permission to fix** the `mautodesk_app` platform-scope audit chain, best practices | **Actionable now** |
+| 3.2 | **Express permission to fix** the `mautodesk_app` platform-scope audit chain, best practices | **Done** — `V0018`, with a correction: see below |
 | 3.3 | Used-vehicle rules are the product's basis | Recorded — and see §4, which gives it statutory support |
 | 3.4 | Produce a PR review pack | **Done** — [`docs/20`](20-merged-pr-review-pack.md) |
 | 3.5 | `RISK-SEC-001` shelved, **documented as a blocker**, not to go unfixed | Recorded — blocker before enterprise scale and sale |
@@ -318,6 +318,17 @@ rather than to OSCN; **custody and canonical text both matter**, and
 | 3.7 | `F-11` archived | Closed |
 | 3.8 / §4 | Federal compliance shelved, **marked a future blocker** | Recorded |
 | §5 | Everything in "not a blocker" is to be built | Recorded as the build backlog |
+
+**On 3.2, one correction to what we told you.** `docs/17` §5 said a
+platform-scope event written by `mautodesk_app` "also gets `prev_hash = NULL`".
+Reading the policy rather than the note: it does not. The policy is `FOR ALL`,
+so its `WITH CHECK` governs INSERT, and `null = app.current_tenant_id()` is NULL
+rather than true — **the insert is refused outright.** `mautodesk_app` cannot
+write a platform-scope audit event at all. The defect was preventive, not live:
+the trap waiting for whoever first granted that write and forgot the matching
+read. `V0018` removes the trap rather than patching a role, and it also fixes
+the same defect's other half — `verify_chain()` used to return zero rows, and so
+report **healthy**, when run by a role that could see none of the partition.
 
 §3.6 is the one with real content rather than a deferral: in-memory rate limits
 multiply by the replica count and reset on restart, which in this product exposes

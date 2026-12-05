@@ -132,7 +132,24 @@ So `mautodesk_rulekeeper` has a SELECT policy scoped to platform-scope rows (`te
 events like this one, which are not any dealership's data — and
 `db/tests/rulekeeper_grants.sql` asserts that a second event actually links to the first.
 
-### The same defect applies to `mautodesk_app`, and is not fixed here
+### The same defect applies to `mautodesk_app` — fixed in `V0018`, and the claim below was wrong
+
+> **Superseded 2026-12-05 by [`V0018`](../db/migrations/V0018__audit_chain_linkage.sql)**,
+> on the owner's authorisation (docs/21 §8). `audit.chain_event()` is now
+> SECURITY DEFINER, owned by a NOLOGIN role whose only privilege is SELECT on
+> `audit.event`, so the predecessor lookup no longer depends on who is
+> inserting. That fixes every role at once instead of one at a time, and it
+> reverses nothing in `V0006`: no platform-scope row became visible to a tenant
+> session, and no role gained a write.
+>
+> **And the paragraph below is wrong on its facts.** `mautodesk_app`'s policy is
+> `FOR ALL`, so its `WITH CHECK` governs INSERT too, and `null =
+> app.current_tenant_id()` evaluates to NULL rather than true. A platform-scope
+> insert by `mautodesk_app` is therefore **refused outright** — it does not land
+> with a null `prev_hash`. The defect was never live; it was the trap waiting
+> for whoever first granted that write and forgot the matching read. Left
+> standing below because a handoff that silently rewrites its own errors teaches
+> nobody where to look for the next one.
 
 `mautodesk_app`'s policy is `tenant_id = app.current_tenant_id()`, which is never true when
 `tenant_id` is null. So **any platform-scope audit event the API writes also gets
