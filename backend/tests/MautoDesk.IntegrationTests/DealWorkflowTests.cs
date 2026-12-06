@@ -33,6 +33,17 @@ public sealed class DealWorkflowTests : IAsyncLifetime
     private static readonly Guid FixtureJurisdiction = Guid.Parse("77777777-7777-4777-8777-000000000001");
     private static readonly Guid FixtureRuleSet = Guid.Parse("77777777-7777-4777-8777-000000000002");
 
+    /// <summary>A second fixture jurisdiction, levying two taxes on one sale.</summary>
+    /// <remarks>
+    /// Separate from <see cref="FixtureJurisdiction"/> rather than replacing it.
+    /// The single-tax shape is what every rule set written before schema version
+    /// 3 uses and what most states actually levy, so both have to keep working —
+    /// and the single-tax test is the one that would catch a per-tax field being
+    /// emitted only in the multi-tax case.
+    /// </remarks>
+    private static readonly Guid TwoTaxJurisdiction = Guid.Parse("77777777-7777-4777-8777-000000000003");
+    private static readonly Guid TwoTaxRuleSet = Guid.Parse("77777777-7777-4777-8777-000000000004");
+
     private readonly ApiFixture _fixture;
 
     public DealWorkflowTests(ApiFixture fixture) => _fixture = fixture;
@@ -117,6 +128,16 @@ public sealed class DealWorkflowTests : IAsyncLifetime
 
         calculation!.Version.Should().Be(1);
         calculation.SalesTax.Should().Be("1000.00");
+
+        // A single-tax jurisdiction still gets a breakdown — one entry, totalling
+        // the scalar. Asserted because the breakdown must not be a multi-tax-only
+        // feature: a client that reads taxLines should never have to fall back to
+        // the scalars depending on which state the deal is in.
+        calculation.TaxLines.Should().HaveCount(1);
+        calculation.TaxLines[0].Amount.Should().Be("1000.00");
+        calculation.TaxLines[0].TaxableAmount.Should().Be("20000.00");
+        calculation.TaxLines[0].Code.Should().NotBeNullOrWhiteSpace();
+
         calculation.TotalSalePrice.Should().Be("21000.00");
         calculation.BalanceDue.Should().Be("21000.00");
         calculation.ContentHash.Should().NotBeNullOrEmpty();
@@ -127,9 +148,96 @@ public sealed class DealWorkflowTests : IAsyncLifetime
             new Uri($"/api/v1/deals/{deal.Id}/calculation", UriKind.Relative));
         raw.Should().Contain("\"totalSalePrice\":\"21000.00\"");
 
+        // Including inside the breakdown. A nested amount is exactly where a JSON
+        // number slips in unnoticed, because the outer object looks right.
+        raw.Should().Contain("\"amount\":\"1000.00\"");
+
         var stored = await ReadSnapshotAsync(deal.Id, version: 1);
         stored.TotalSalePrice.Should().Be(21_000.00m);
         stored.SupersededAt.Should().BeNull();
+    }
+
+    /// <summary>
+    /// Two taxes on one sale reach the client as two taxes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The deal has a trade, which is the only condition under which the two
+    /// bases differ — and so the only condition under which collapsing them into
+    /// one figure is detectable. A cash deal would pass against an API that
+    /// returned a single blended line.
+    /// </para>
+    /// <para>
+    /// Worked by hand, not copied from a run. 20,000 with a 5,000 trade:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item>excise, no trade credit: 4% of 20,000 = 800.00</item>
+    ///   <item>sales, full trade credit: 2% of 15,000 = 300.00</item>
+    ///   <item>total tax: 1,100.00</item>
+    /// </list>
+    /// <para>
+    /// Note what 1,100.00 is <em>not</em>: it is not 6% of anything on this deal.
+    /// Not of 20,000 (1,200.00) and not of 15,000 (900.00). That is the arithmetic
+    /// reason the breakdown has to exist — a client given only the total and a
+    /// rate cannot recover either base, and a client given only a blended rate
+    /// would print a number that reconciles to nothing.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task Two_taxes_on_one_sale_are_returned_separately()
+    {
+        var client = _fixture.ClientFor(_fixture.UserA);
+        var deal = await CreateDealAsync(client, TwoTaxJurisdiction);
+
+        var response = await client.PostAsJsonAsync(
+            new Uri($"/api/v1/deals/{deal.Id}/calculate", UriKind.Relative),
+            new CalculateDealRequest
+            {
+                VehiclePrice = "20000.00",
+                Trade = new TradeInRequest("5000.00", "0.00"),
+            });
+
+        // The body is in the message because a bare "expected 200, got 422" on a
+        // pricing endpoint says nothing about which of a dozen refusals fired.
+        response.StatusCode.Should().Be(
+            HttpStatusCode.OK,
+            "the fixture rule set is approved and well-formed, but the API said: {0}",
+            await response.Content.ReadAsStringAsync());
+
+        var calculation = await response.Content.ReadFromJsonAsync<DealCalculationDto>();
+        calculation.Should().NotBeNull();
+
+        calculation!.TaxLines.Should().HaveCount(2);
+
+        var excise = calculation.TaxLines.Single(line => line.Code == "excise");
+        excise.Label.Should().Be("Fixture excise tax");
+        excise.TaxableAmount.Should().Be("20000.00");
+        excise.Amount.Should().Be("800.00");
+        excise.SourceCitation.Should().Contain("Fixture only");
+
+        var sales = calculation.TaxLines.Single(line => line.Code == "sales");
+        sales.TaxableAmount.Should().Be("15000.00");
+        sales.Amount.Should().Be("300.00");
+
+        // The two bases differ. If they ever match on a deal with a trade, one
+        // tax is being charged on the other's base.
+        sales.TaxableAmount.Should().NotBe(excise.TaxableAmount);
+
+        // The scalar total still reconciles to the breakdown, and the scalar
+        // base is the primary tax's own — not a blend of the two.
+        calculation.SalesTax.Should().Be("1100.00");
+        calculation.TaxableAmount.Should().Be(excise.TaxableAmount);
+
+        // And on the wire, as strings, with the per-tax shape intact. Read back
+        // from the stored snapshot rather than the calculate response, so this
+        // also proves the breakdown survives persistence and rehydration.
+        var raw = await client.GetStringAsync(
+            new Uri($"/api/v1/deals/{deal.Id}/calculation", UriKind.Relative));
+        raw.Should().Contain("\"code\":\"excise\"");
+        raw.Should().Contain("\"code\":\"sales\"");
+        raw.Should().Contain("\"amount\":\"800.00\"");
+        raw.Should().Contain("\"amount\":\"300.00\"");
+        raw.Should().NotContain("\"amount\":800");
     }
 
     /// <summary>
@@ -571,6 +679,82 @@ public sealed class DealWorkflowTests : IAsyncLifetime
               "tradeInCreditPolicy": "none",
               "rebateTreatment": "taxable",
               "accessoriesTaxable": true
+            }
+            """);
+        await ruleSet.ExecuteNonQueryAsync();
+
+        await SeedTwoTaxJurisdictionAsync(connection);
+    }
+
+    /// <summary>
+    /// A jurisdiction that levies two taxes, with different trade-in treatment.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The rates here are invented.</b> 4% and 2% are not any state's figures
+    /// and are not meant to resemble any. A rate in a fixture is a rate in the
+    /// repository, and the next person needing one would copy it — so this one is
+    /// obviously wrong on sight. The citation says so too.
+    /// </para>
+    /// <para>
+    /// What is modelled from life is the <em>shape</em>: two taxes on one sale,
+    /// one crediting the trade against its base and one not. That is the
+    /// structure a real two-tax state has, and it is the only reason this fixture
+    /// exists — a jurisdiction where both taxes share a base would price a deal
+    /// correctly even if the API collapsed them.
+    /// </para>
+    /// </remarks>
+    private static async Task SeedTwoTaxJurisdictionAsync(NpgsqlConnection connection)
+    {
+        await using var jurisdiction = new NpgsqlCommand("""
+            insert into sales.tax_jurisdiction (id, state_code, level, name)
+            values (@id, 'ZY', 'state', 'Two-Tax Test Jurisdiction (fixture only)')
+            on conflict (id) do nothing;
+
+            insert into compliance.regulatory_jurisdiction (code, level, name)
+            values ('US-ZY', 'state', 'Two-Tax Test Jurisdiction (fixture only)')
+            on conflict (code) do nothing;
+            """, connection);
+        jurisdiction.Parameters.AddWithValue("id", TwoTaxJurisdiction);
+        await jurisdiction.ExecuteNonQueryAsync();
+
+        await using var ruleSet = new NpgsqlCommand("""
+            insert into sales.rule_set
+              (id, jurisdiction_id, version, effective_from, schema_version, rules,
+               source_citation, approved_at, approved_by)
+            values
+              (@id, @jurisdiction, 1, date '2020-01-01', 3,
+               @rules::jsonb,
+               'Fixture only. An invented two-tax jurisdiction; neither rate is any state''s.',
+               now(), 'integration test fixture')
+            on conflict (id) do nothing
+            """, connection);
+        ruleSet.Parameters.AddWithValue("id", TwoTaxRuleSet);
+        ruleSet.Parameters.AddWithValue("jurisdiction", TwoTaxJurisdiction);
+        ruleSet.Parameters.AddWithValue("rules", """
+            {
+              "taxes": [
+                {
+                  "code": "excise",
+                  "label": "Fixture excise tax",
+                  "stateRate": "4.0",
+                  "localRateSource": "none",
+                  "tradeInCreditPolicy": "none",
+                  "rebateTreatment": "taxable",
+                  "accessoriesTaxable": true,
+                  "sourceCitation": "Fixture only — an invented excise statute."
+                },
+                {
+                  "code": "sales",
+                  "label": "Fixture sales tax",
+                  "stateRate": "2.0",
+                  "localRateSource": "none",
+                  "tradeInCreditPolicy": "full",
+                  "rebateTreatment": "taxable",
+                  "accessoriesTaxable": true,
+                  "sourceCitation": "Fixture only — an invented sales-tax statute."
+                }
+              ]
             }
             """);
         await ruleSet.ExecuteNonQueryAsync();

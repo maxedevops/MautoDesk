@@ -603,6 +603,7 @@ export interface components {
             taxableAmount: string;
             taxRate: string;
             salesTax: string;
+            taxLines: components["schemas"]["TaxLineDto"][];
             totalFees: string;
             totalStateFees: string;
             totalProducts: string;
@@ -639,6 +640,7 @@ export interface components {
             taxableAmount: string;
             taxRate: string;
             salesTax: string;
+            taxLines: components["schemas"]["TaxLineDto"][];
             totalFees: string;
             totalStateFees: string;
             totalProducts: string;
@@ -817,6 +819,15 @@ export interface components {
             /** Format: int64 */
             byteSize: number;
             sha256: string | null;
+        };
+        TaxLineDto: {
+            code: string;
+            label: string;
+            taxableAmount: string;
+            rate: string;
+            amount: string;
+            basis: string | null;
+            sourceCitation: string | null;
         };
         TenantDto: {
             /** Format: uuid */

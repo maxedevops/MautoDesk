@@ -93,6 +93,44 @@ public sealed record CalculationStepDto(
     string? Note);
 
 /// <summary>
+/// One tax on the deal, as the API returns it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A jurisdiction may levy more than one tax on a single sale, on bases that are
+/// not the same. Oklahoma levies two, and a trade-in reduces the base of one of
+/// them and not the other, so on any deal with a trade there are two taxable
+/// amounts and no single rate that explains the total. This is the breakdown a
+/// desking screen and a printed contract need in order to say which tax is
+/// which.
+/// </para>
+/// <para>
+/// <see cref="DealCalculationDto.SalesTax"/> is the total of every entry here.
+/// It is the figure to show a customer as "tax"; these are the figures to show
+/// when they ask what it is made of.
+/// </para>
+/// </remarks>
+/// <param name="Code">Stable identifier for the tax, e.g. <c>excise</c>. Safe to key on.</param>
+/// <param name="Label">What this tax is called on a contract, e.g. <c>Motor vehicle excise tax</c>.</param>
+/// <param name="TaxableAmount">The base this tax was assessed on, as a decimal string.</param>
+/// <param name="Rate">
+/// The rate applied, as a decimal string. For a graduated tax this is the
+/// <em>effective</em> rate — tax divided by base — because a banded tax has no
+/// single statutory rate. Do not multiply it back out to re-derive the amount.
+/// </param>
+/// <param name="Amount">The tax itself, after rounding and any statutory cap.</param>
+/// <param name="Basis">Why the base is what it is — whether a trade was credited, and so on.</param>
+/// <param name="SourceCitation">The statute or bulletin this tax's figures came from, where one is recorded.</param>
+public sealed record TaxLineDto(
+    string Code,
+    string Label,
+    string TaxableAmount,
+    string Rate,
+    string Amount,
+    string? Basis,
+    string? SourceCitation);
+
+/// <summary>
 /// A calculation snapshot as other modules and the API see it.
 /// </summary>
 /// <remarks>
@@ -106,6 +144,14 @@ public sealed record CalculationStepDto(
 /// <see cref="Gross"/> and the financing detail are null when the caller lacks
 /// the permission to see them, rather than zero. Zero would be a lie a manager
 /// might act on.
+/// </para>
+/// <para>
+/// <see cref="TaxableAmount"/> and <see cref="TaxRate"/> describe the
+/// <em>primary</em> tax only, and are kept because deployed readers refer to
+/// them. Where a jurisdiction levies more than one tax, <see cref="TaxLines"/>
+/// is the authoritative breakdown and <see cref="SalesTax"/> is the total.
+/// Neither scalar is a blend: an average of two bases, or the sum of two rates
+/// charged on different bases, is a figure that reconciles to nothing.
 /// </para>
 /// </remarks>
 public sealed record DealCalculationDto(
@@ -123,6 +169,7 @@ public sealed record DealCalculationDto(
     string TaxableAmount,
     string TaxRate,
     string SalesTax,
+    IReadOnlyList<TaxLineDto> TaxLines,
     string TotalFees,
     string TotalStateFees,
     string TotalProducts,

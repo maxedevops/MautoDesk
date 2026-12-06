@@ -2292,6 +2292,7 @@
           "taxableAmount",
           "taxRate",
           "salesTax",
+          "taxLines",
           "totalFees",
           "totalStateFees",
           "totalProducts",
@@ -2358,6 +2359,12 @@
           },
           "salesTax": {
             "type": "string"
+          },
+          "taxLines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxLineDto"
+            }
           },
           "totalFees": {
             "type": "string"
@@ -2427,6 +2434,7 @@
           "taxableAmount",
           "taxRate",
           "salesTax",
+          "taxLines",
           "totalFees",
           "totalStateFees",
           "totalProducts",
@@ -2493,6 +2501,12 @@
           },
           "salesTax": {
             "type": "string"
+          },
+          "taxLines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxLineDto"
+            }
           },
           "totalFees": {
             "type": "string"
@@ -3082,6 +3096,43 @@
             "format": "int64"
           },
           "sha256": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "TaxLineDto": {
+        "required": [
+          "code",
+          "label",
+          "taxableAmount",
+          "rate",
+          "amount",
+          "basis",
+          "sourceCitation"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "taxableAmount": {
+            "type": "string"
+          },
+          "rate": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "nullable": true
+          },
+          "sourceCitation": {
             "type": "string",
             "nullable": true
           }
