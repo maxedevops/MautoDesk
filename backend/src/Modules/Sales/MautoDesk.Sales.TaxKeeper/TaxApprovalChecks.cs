@@ -90,7 +90,7 @@ public sealed record TaxApprovalRequest
 /// ability to show afterwards what was approved and against what.
 /// </para>
 /// <para>
-/// The band checks deliberately delegate to <see cref="TaxRuleSet.BandError"/>,
+/// The band checks deliberately delegate to <see cref="TaxRuleSet.RuleError"/>,
 /// the same property the engine consults before it prices anything. One
 /// definition of a coherent band set, not two that can drift.
 /// </para>
@@ -274,21 +274,41 @@ public static class TaxApprovalChecks
 
         var rules = result.Value;
 
-        if (!rules.IsBanded)
+        // Every tax, not just the first. A jurisdiction may levy several, and a
+        // reviewer signing one row is signing all of them — so an incoherent band
+        // set on the second tax has to fail the check as loudly as one on the
+        // first. Checking only the primary is how the second tax gets approved
+        // without ever being read.
+        if (rules.RuleError is { } ruleError)
         {
+            return new("The bands are coherent", false, ruleError);
+        }
+
+        static string Describe(TaxComponent tax) => tax.IsBanded
+            ? $"{tax.Label}: {tax.Bands.Count} ascending bands, the last unbounded, rounding to "
+                + $"the {(tax.Rounding == TaxRounding.Dollars ? "dollar" : "cent")}"
+            : $"{tax.Label} applies at a flat {tax.CombinedRate}%";
+
+        if (!rules.HasMultipleTaxes)
+        {
+            var only = rules.Taxes[0];
+
             return new(
                 "The bands are coherent",
                 true,
-                $"Not a banded jurisdiction; a flat {rules.CombinedRate}% applies.");
+                only.IsBanded
+                    ? Describe(only) + "."
+                    : $"Not a banded jurisdiction; {Describe(only)}.");
         }
 
-        return rules.BandError is { } error
-            ? new("The bands are coherent", false, error)
-            : new(
-                "The bands are coherent",
-                true,
-                $"{rules.Bands.Count} ascending bands, the last unbounded, rounding to the "
-                + $"{(rules.Rounding == TaxRounding.Dollars ? "dollar" : "cent")}.");
+        // Worth stating the count. A reviewer signing a multi-tax rule set is
+        // signing every tax in it, and the number is the one thing they can check
+        // against what they were asked to review.
+        return new(
+            "The bands are coherent",
+            true,
+            $"{rules.Taxes.Count} taxes on this sale — "
+            + string.Join("; ", rules.Taxes.Select(Describe)) + ".");
     }
 
     /// <summary>

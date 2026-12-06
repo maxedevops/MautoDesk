@@ -135,18 +135,86 @@ public static class DealEngine
             }
         }
 
-        // -- 9. Taxable amount --------------------------------------------------
-        var taxable = TaxableAmount(
-            sellingPrice, accessories, unconditionalRebates, conditionalRebates,
-            tradeAllowance, input, rules, out var taxNote);
+        // -- 9, 10. The taxes ---------------------------------------------------
+        // One pass per tax the jurisdiction levies, because the taxes need not
+        // share a base. Oklahoma's excise tax is assessed on the full price and
+        // its motor vehicle sales tax on the price less the trade, so computing
+        // one base and applying two rates to it would be wrong for one of them on
+        // every deal with a trade.
+        var taxLines = new List<TaxLine>();
+        var salesTax = Money.Zero;
 
-        steps.Add(new CalculationStep(
-            ++order, "tax.basis", "Taxable amount", taxable, null, taxNote));
+        // A tax override replaces the computed figures outright, for all taxes at
+        // once. It exists because an out-of-state or exempt sale is real, and it is
+        // a line item so the override and its reason sit on the contract and in the
+        // audit trail rather than being a number someone typed over a total. No
+        // per-tax lines are emitted: the components were not used, and recording
+        // them beside an override would invite reading them as what was charged.
+        var overrideLine = input.LineItems.FirstOrDefault(line => line.Kind == LineItemKind.TaxOverride);
+        if (overrideLine is not null)
+        {
+            salesTax = overrideLine.Amount;
+            advisories.Add(
+                $"Tax was overridden to {overrideLine.Amount} ({overrideLine.Description}). The " +
+                $"computed figure was not used, and none of the {rules.Taxes.Count} tax(es) this " +
+                "jurisdiction levies was applied.");
+            steps.Add(new CalculationStep(
+                ++order, "tax.override", "Tax (overridden)", salesTax, null,
+                overrideLine.Description));
+        }
+        else
+        {
+            // A single-tax jurisdiction keeps the step codes and labels it has
+            // always emitted — 'tax.basis' and 'tax.amount'. Those codes are the
+            // contract a desking screen and a stored snapshot already key on, and
+            // renaming them for every jurisdiction to accommodate the one that
+            // needs two taxes would break readers to no purpose. Only a
+            // multi-tax jurisdiction, which had no representation at all before,
+            // gets the per-component codes.
+            var qualify = rules.Taxes.Count > 1;
 
-        // -- 10. Sales tax ------------------------------------------------------
-        var salesTax = ComputeTax(taxable, rules, input, advisories);
-        steps.Add(new CalculationStep(
-            ++order, "tax.amount", DescribeTax(rules), salesTax));
+            foreach (var component in rules.Taxes)
+            {
+                var componentBase = TaxableAmount(
+                    sellingPrice, accessories, unconditionalRebates, conditionalRebates,
+                    tradeAllowance, input, rules, component, out var componentNote);
+
+                var componentTax = ComputeTax(componentBase, component, advisories);
+
+                steps.Add(new CalculationStep(
+                    ++order,
+                    qualify ? $"tax.{component.Code}.basis" : "tax.basis",
+                    qualify ? $"{component.Label} — taxable amount" : "Taxable amount",
+                    componentBase, null, componentNote));
+                steps.Add(new CalculationStep(
+                    ++order,
+                    qualify ? $"tax.{component.Code}.amount" : "tax.amount",
+                    DescribeTax(component), componentTax));
+
+                taxLines.Add(new TaxLine(
+                    component.Code,
+                    component.Label,
+                    componentBase,
+                    EffectiveRate(componentBase, componentTax, component),
+                    componentTax,
+                    componentNote,
+                    component.SourceCitation));
+
+                salesTax += componentTax;
+            }
+
+            // Only worth a line of its own when there is more than one tax to add
+            // up; for a single-tax jurisdiction it would restate the line above it.
+            if (taxLines.Count > 1)
+            {
+                steps.Add(new CalculationStep(
+                    ++order, "tax.total", "Total tax", salesTax, null,
+                    string.Join(" + ", taxLines.Select(line => $"{line.Label} {line.Amount}"))));
+            }
+        }
+
+        var primaryLine = taxLines.Count > 0 ? taxLines[0] : null;
+        var taxable = primaryLine?.TaxableAmount ?? Money.Zero;
 
         // -- 11 to 14. Fees ------------------------------------------------------
         var (totalFees, stateFees) = SumFees(input, rules, steps, advisories, ref order);
@@ -245,7 +313,8 @@ public static class DealEngine
             TradePayoff = tradePayoff,
             TradeEquity = tradeEquity,
             TaxableAmount = taxable,
-            TaxRate = EffectiveRate(taxable, salesTax, rules),
+            TaxRate = primaryLine?.Rate ?? Percentage.Zero,
+            TaxLines = taxLines,
             SalesTax = salesTax,
             TotalFees = totalFees,
             TotalStateFees = stateFees,
@@ -288,11 +357,13 @@ public static class DealEngine
     /// band is a flat twenty dollars.
     /// </para>
     /// </remarks>
-    private static Percentage EffectiveRate(Money taxable, Money tax, TaxRuleSet rules)
+    private static Percentage EffectiveRate(Money taxable, Money tax, TaxComponent component)
     {
-        if (!rules.IsBanded)
+        if (!component.IsBanded)
         {
-            return rules.CombinedRate;
+            // Non-null by here: a component with no established rate and no bands
+            // is refused by Validate before anything is priced.
+            return component.CombinedRate ?? Percentage.Zero;
         }
 
         return taxable.Amount <= 0m
@@ -317,9 +388,9 @@ public static class DealEngine
         // unbounded middle band taxes nothing above it, a bounded top band taxes
         // only part of an expensive car, and a rule set carrying both a flat rate
         // and bands does not describe one tax at all.
-        if (rules.BandError is { } bandError)
+        if (rules.RuleError is { } ruleError)
         {
-            return Error.Validation("deal.rule_set_bands_invalid", bandError);
+            return Error.Validation("deal.rule_set_invalid", ruleError);
         }
 
         if (!rules.CoversDate(input.DealDate))
@@ -369,6 +440,12 @@ public static class DealEngine
     /// base, and how a trade is credited — and the launch states do not agree on
     /// any of them.
     /// </remarks>
+    /// <remarks>
+    /// Computed per <see cref="TaxComponent"/>, not per rule set, because two taxes
+    /// on one sale may answer all three questions differently. Oklahoma's two do:
+    /// the excise tax allows no trade-in credit and the motor vehicle sales tax
+    /// allows a full one.
+    /// </remarks>
     private static Money TaxableAmount(
         Money sellingPrice,
         Money accessories,
@@ -377,18 +454,19 @@ public static class DealEngine
         Money tradeAllowance,
         DealInput input,
         TaxRuleSet rules,
+        TaxComponent component,
         out string note)
     {
         var notes = new List<string>();
         var basis = sellingPrice;
 
-        if (!rules.AccessoriesTaxable && !accessories.IsZero)
+        if (!component.AccessoriesTaxable && !accessories.IsZero)
         {
             basis -= accessories;
             notes.Add("accessories excluded");
         }
 
-        if (rules.RebateTreatment == RebateTaxTreatment.NotTaxable)
+        if (component.RebateTreatment == RebateTaxTreatment.NotTaxable)
         {
             // Conditional incentives reduce the base only once claimed. Until then
             // the conservative reading is that the customer pays tax on them, and
@@ -402,10 +480,10 @@ public static class DealEngine
             }
         }
 
-        var credit = rules.TradeInCredit switch
+        var credit = component.TradeInCredit switch
         {
             TradeInCreditPolicy.Full => tradeAllowance,
-            TradeInCreditPolicy.Capped => rules.TradeInCreditCap is { } cap && tradeAllowance > cap
+            TradeInCreditPolicy.Capped => component.TradeInCreditCap is { } cap && tradeAllowance > cap
                 ? cap
                 : tradeAllowance,
             _ => Money.Zero,
@@ -414,9 +492,17 @@ public static class DealEngine
         if (!credit.IsZero)
         {
             basis -= credit;
-            notes.Add(rules.TradeInCredit == TradeInCreditPolicy.Capped
-                ? $"trade credit of {credit} applied, capped at {rules.TradeInCreditCap}"
+            notes.Add(component.TradeInCredit == TradeInCreditPolicy.Capped
+                ? $"trade credit of {credit} applied, capped at {component.TradeInCreditCap}"
                 : $"trade credit of {credit} applied");
+        }
+        else if (!tradeAllowance.IsZero)
+        {
+            // Worth saying out loud rather than leaving as a silent omission. On an
+            // Oklahoma deal this note is the visible difference between the two tax
+            // lines, and a manager querying why the excise base is higher than the
+            // sales-tax base should find the answer on the step itself.
+            notes.Add($"trade allowance of {tradeAllowance} NOT credited against this tax");
         }
 
         // Taxable fees are added after the credits, not before: a jurisdiction that
@@ -446,17 +532,17 @@ public static class DealEngine
     /// non-zero figure is the kind of detail that costs an afternoon. So a banded
     /// jurisdiction gets its bands spelled out on the line instead.
     /// </remarks>
-    private static string DescribeTax(TaxRuleSet rules)
+    private static string DescribeTax(TaxComponent component)
     {
-        if (!rules.IsBanded)
+        if (!component.IsBanded)
         {
-            return $"Sales tax at {rules.CombinedRate}%";
+            return $"{component.Label} at {component.CombinedRate}%";
         }
 
         var parts = new List<string>();
         var lower = Money.Zero;
 
-        foreach (var band in rules.Bands)
+        foreach (var band in component.Bands)
         {
             var span = band.UpTo is { } upper
                 ? $"{lower} to {upper}"
@@ -472,36 +558,24 @@ public static class DealEngine
             lower = band.UpTo ?? lower;
         }
 
-        return "Excise tax: " + string.Join(", then ", parts);
+        return $"{component.Label}: " + string.Join(", then ", parts);
     }
 
     private static Money ComputeTax(
-        Money taxable, TaxRuleSet rules, DealInput input, List<string> advisories)
+        Money taxable, TaxComponent component, List<string> advisories)
     {
-        // A tax override replaces the computed figure outright. It exists because
-        // an out-of-state or exempt sale is real, and it is a line item so that the
-        // override is on the contract and in the audit trail rather than being a
-        // number someone typed over the top.
-        var over = input.LineItems.FirstOrDefault(line => line.Kind == LineItemKind.TaxOverride);
-        if (over is not null)
+        var tax = component.IsBanded
+            ? Banded(taxable, component)
+            : Money.FromDecimal(taxable.Amount * (component.CombinedRate ?? Percentage.Zero).AsFraction);
+
+        if (component.MaximumTax is { } cap && tax > cap)
         {
             advisories.Add(
-                $"Sales tax was overridden to {over.Amount} ({over.Description}). The computed " +
-                "figure was not used.");
-            return over.Amount;
+                $"{component.Label} was capped at {cap} by the jurisdiction's maximum.");
+            return Round(cap, component);
         }
 
-        var tax = rules.IsBanded
-            ? Banded(taxable, rules)
-            : Money.FromDecimal(taxable.Amount * rules.CombinedRate.AsFraction);
-
-        if (rules.MaximumTax is { } cap && tax > cap)
-        {
-            advisories.Add($"Sales tax was capped at {cap} by the jurisdiction's maximum.");
-            return Round(cap, rules);
-        }
-
-        return Round(tax, rules);
+        return Round(tax, component);
     }
 
     /// <summary>
@@ -520,7 +594,7 @@ public static class DealEngine
     /// the base inside the band, so the bands do not overlap.
     /// </para>
     /// </remarks>
-    private static Money Banded(Money taxable, TaxRuleSet rules)
+    private static Money Banded(Money taxable, TaxComponent component)
     {
         // A zero or negative base is not a sale. Charging the first band's flat
         // amount on it would invent tax on nothing.
@@ -532,7 +606,7 @@ public static class DealEngine
         var total = 0m;
         var lower = 0m;
 
-        foreach (var band in rules.Bands)
+        foreach (var band in component.Bands)
         {
             if (taxable.Amount <= lower)
             {
@@ -559,7 +633,7 @@ public static class DealEngine
     }
 
     /// <summary>Rounds the tax line the way the jurisdiction's statute rounds it.</summary>
-    private static Money Round(Money tax, TaxRuleSet rules) => rules.Rounding switch
+    private static Money Round(Money tax, TaxComponent component) => component.Rounding switch
     {
         TaxRounding.Dollars => Money.FromDecimal(
             Math.Round(tax.Amount, 0, Money.RoundingMode)),

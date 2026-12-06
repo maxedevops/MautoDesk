@@ -323,12 +323,13 @@ public sealed class TaxApprovalChecksTests
               "taxBasis": "actual_sales_price",
               "tradeInCreditPolicy": "full",
               "stateRate": "6.25",
+              "localRateSource": "none",
               "rebateTreatment": "taxable",
               "fees": []
             }
             """));
 
         checks.Where(check => !check.Passed).Should().BeEmpty();
-        Find(checks, "The bands are coherent").Detail.Should().Contain("Not a banded jurisdiction");
+        Find(checks, "The bands are coherent").Detail.Should().Contain("Not a banded jurisdiction").And.Contain("6.25%");
     }
 }

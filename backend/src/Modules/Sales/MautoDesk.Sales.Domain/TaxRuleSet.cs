@@ -103,6 +103,14 @@ public sealed record FeeRule(
 /// Shipping plausible-looking tax numbers sourced from nothing is how a DMS puts
 /// a wrong figure on a signed retail contract.
 /// </para>
+/// <para>
+/// <b>A jurisdiction levies a list of taxes, not one tax.</b> Before schema
+/// version 3 this record held a single rate, a single band set and a single
+/// trade-in policy, which cannot express Oklahoma: two taxes on the same sale,
+/// with opposite trade-in treatment and different rounding. Those fields now
+/// live on <see cref="TaxComponent"/> and a rule set holds one or more. A
+/// single-tax jurisdiction is the one-element case, not a different shape.
+/// </para>
 /// </remarks>
 public sealed record TaxRuleSet
 {
@@ -130,117 +138,78 @@ public sealed record TaxRuleSet
     public required bool IsApproved { get; init; }
 
     /// <summary>The statute, publication or bulletin these rules were read from.</summary>
+    /// <remarks>
+    /// The rule set's overall provenance. Each <see cref="TaxComponent"/> also
+    /// carries its own citation, because two taxes on one sale come from two
+    /// different statutes and a reviewer who read one has not read the other.
+    /// </remarks>
     public string SourceCitation { get; init; } = string.Empty;
 
-    /// <summary>The state's portion of the sales tax rate.</summary>
-    public Percentage StateRate { get; init; } = Percentage.Zero;
-
-    /// <summary>The local portion, which in several states varies by destination address.</summary>
-    public Percentage LocalRate { get; init; } = Percentage.Zero;
-
-    /// <summary>How a trade-in is credited against the taxable amount.</summary>
-    public TradeInCreditPolicy TradeInCredit { get; init; } = TradeInCreditPolicy.None;
-
-    /// <summary>The cap, where <see cref="TradeInCredit"/> is <see cref="TradeInCreditPolicy.Capped"/>.</summary>
-    public Money? TradeInCreditCap { get; init; }
-
-    /// <summary>Whether a rebate reduces the taxable amount.</summary>
-    public RebateTaxTreatment RebateTreatment { get; init; } = RebateTaxTreatment.Taxable;
-
     /// <summary>
-    /// A ceiling on the tax itself, where the jurisdiction caps it.
+    /// Every tax this jurisdiction levies on a vehicle sale, each with its own
+    /// base, rate structure, trade-in treatment and rounding.
     /// </summary>
     /// <remarks>
-    /// Some states assess a flat or capped excise rather than an uncapped
-    /// percentage. Modelled here so that adding such a state is a data change.
+    /// Order is the order the taxes appear on the deal. The first component is
+    /// the <see cref="PrimaryTax"/>, which is what the snapshot's legacy scalar
+    /// tax columns describe.
     /// </remarks>
-    public Money? MaximumTax { get; init; }
-
-    /// <summary>Whether dealer-installed accessories are taxed with the vehicle.</summary>
-    public bool AccessoriesTaxable { get; init; } = true;
+    public IReadOnlyList<TaxComponent> Taxes { get; init; } = [];
 
     /// <summary>Fee rules, keyed by code.</summary>
     public IReadOnlyList<FeeRule> Fees { get; init; } = [];
 
     /// <summary>
-    /// A graduated tax, lowest band first, where the jurisdiction levies one.
+    /// The component the snapshot's single <c>taxable_amount</c> and
+    /// <c>tax_rate</c> columns refer to. Null when the rule set names no tax.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// Empty for the ordinary case of a flat percentage. Non-empty for a
-    /// jurisdiction whose tax is not expressible as one rate — Oklahoma levies
-    /// $20 on the first $1,500 of value plus 3.25% of the remainder
-    /// (68 O.S. § 2103), which no single <see cref="Percentage"/> can represent.
-    /// </para>
-    /// <para>
-    /// Bands and <see cref="StateRate"/> are mutually exclusive. A rule set
-    /// carrying both does not describe one tax, and the engine refuses it rather
-    /// than picking — see <see cref="BandError"/>.
-    /// </para>
+    /// Those two columns predate multi-tax jurisdictions and cannot be honest
+    /// about two different bases. Rather than blend them into a figure that
+    /// reconciles to nothing, they describe the primary component and the
+    /// snapshot's per-tax breakdown is authoritative. See
+    /// <c>DealCalculation.TaxLines</c>.
     /// </remarks>
-    public IReadOnlyList<TaxBand> Bands { get; init; } = [];
+    public TaxComponent? PrimaryTax => Taxes.Count > 0 ? Taxes[0] : null;
 
-    /// <summary>Whether the tax line rounds to the cent or to the dollar.</summary>
-    public TaxRounding Rounding { get; init; } = TaxRounding.Cents;
-
-    /// <summary>True when this jurisdiction's tax is graduated rather than flat.</summary>
-    public bool IsBanded => Bands.Count > 0;
-
-    /// <summary>The combined rate applied to the taxable amount.</summary>
-    /// <remarks>
-    /// Meaningless for a banded jurisdiction, where there is no single rate. Read
-    /// <see cref="IsBanded"/> first; the engine does.
-    /// </remarks>
-    public Percentage CombinedRate => StateRate + LocalRate;
+    /// <summary>True when this jurisdiction levies more than one tax on a sale.</summary>
+    public bool HasMultipleTaxes => Taxes.Count > 1;
 
     /// <summary>
-    /// Why these bands cannot be used, if they cannot.
+    /// Why these rules cannot price a deal, if they cannot.
     /// </summary>
     /// <remarks>
-    /// Checked by the engine before it prices anything, and by the approval tool
-    /// before a reviewer can sign. Every one of these would otherwise produce a
-    /// confident, wrong number rather than a failure.
+    /// Aggregates every component's own <see cref="TaxComponent.Error"/>, plus
+    /// the two things only the set can be wrong about: naming no tax at all, and
+    /// naming the same tax twice.
     /// </remarks>
-    public string? BandError
+    public string? RuleError
     {
         get
         {
-            if (!IsBanded)
+            if (Taxes.Count == 0)
             {
-                return null;
+                return "This rule set names no tax at all. A jurisdiction that levies nothing is "
+                    + "a finding to be cited, not an empty list — an empty list is far more "
+                    + "likely to be a rule set nobody finished.";
             }
 
-            if (!StateRate.IsZero || !LocalRate.IsZero)
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tax in Taxes)
             {
-                return "This rule set carries both a flat rate and a banded rate. That does not "
-                    + "describe one tax, and choosing between them would be a guess about money "
-                    + "on a contract.";
-            }
-
-            for (var index = 0; index < Bands.Count - 1; index++)
-            {
-                if (Bands[index].UpTo is null)
+                if (!seen.Add(tax.Code))
                 {
-                    return $"Band {index + 1} of {Bands.Count} is unbounded but is not the last "
-                        + "band, so the bands above it can never be reached.";
+                    return $"Tax component '{tax.Code}' appears more than once. Two components "
+                        + "sharing a code cannot be told apart on a contract or in the audit "
+                        + "trail, and one of them is silently ignored by anything keyed on it.";
                 }
             }
 
-            if (Bands[^1].UpTo is not null)
+            foreach (var tax in Taxes)
             {
-                return "The last band has an upper bound, so a vehicle valued above it would be "
-                    + "taxed on only part of its value. The top band must be unbounded.";
-            }
-
-            for (var index = 1; index < Bands.Count; index++)
-            {
-                var previous = Bands[index - 1].UpTo;
-                var current = Bands[index].UpTo;
-
-                if (previous is not null && current is not null && current.Value <= previous.Value)
+                if (tax.Error is { } error)
                 {
-                    return $"Band {index + 1} ends at {current} but band {index} already ends at "
-                        + $"{previous}. Bands must ascend.";
+                    return error;
                 }
             }
 
