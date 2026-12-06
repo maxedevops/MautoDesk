@@ -105,9 +105,10 @@ public sealed class TaxBandTests
     [Fact]
     public void A_flat_rate_and_bands_together_are_refused()
     {
-        var rules = RuleSet(OklahomaUsed) with { StateRate = Percentage.FromPercent(3.25m) };
+        var rules = WithTax(
+            RuleSet(OklahomaUsed), tax => tax with { StateRate = Percentage.FromPercent(3.25m) });
 
-        rules.BandError.Should().NotBeNull()
+        rules.RuleError.Should().NotBeNull()
             .And.Contain("does not describe one tax");
     }
 
@@ -121,7 +122,7 @@ public sealed class TaxBandTests
             new TaxBand(Money.FromDecimal(5_000m), Percentage.FromPercent(2m)),
         ]);
 
-        rules.BandError.Should().NotBeNull().And.Contain("never be reached");
+        rules.RuleError.Should().NotBeNull().And.Contain("never be reached");
     }
 
     /// <summary>A bounded top band would stop taxing an expensive car.</summary>
@@ -139,7 +140,7 @@ public sealed class TaxBandTests
             new TaxBand(Money.FromDecimal(50_000m), Percentage.FromPercent(3.25m)),
         ]);
 
-        rules.BandError.Should().NotBeNull().And.Contain("must be unbounded");
+        rules.RuleError.Should().NotBeNull().And.Contain("must be unbounded");
     }
 
     /// <summary>Bands have to ascend, or the arithmetic is nonsense.</summary>
@@ -153,23 +154,24 @@ public sealed class TaxBandTests
             new TaxBand(null, Percentage.FromPercent(3m)),
         ]);
 
-        rules.BandError.Should().NotBeNull().And.Contain("must ascend");
+        rules.RuleError.Should().NotBeNull().And.Contain("must ascend");
     }
 
     /// <summary>The well-formed Oklahoma set has nothing wrong with it.</summary>
     [Fact]
     public void The_oklahoma_band_set_is_valid() =>
-        RuleSet(OklahomaUsed).BandError.Should().BeNull();
+        RuleSet(OklahomaUsed).RuleError.Should().BeNull();
 
     /// <summary>A flat-rate jurisdiction is unaffected by any of this.</summary>
     [Fact]
     public void A_jurisdiction_with_no_bands_has_no_band_error()
     {
-        var rules = RuleSet([]) with { StateRate = Percentage.FromPercent(6.25m) };
+        var rules = WithTax(
+            RuleSet([]), tax => tax with { StateRate = Percentage.FromPercent(6.25m) });
 
-        rules.BandError.Should().BeNull();
-        rules.IsBanded.Should().BeFalse();
-        rules.CombinedRate.Should().Be(Percentage.FromPercent(6.25m));
+        rules.RuleError.Should().BeNull();
+        rules.PrimaryTax!.IsBanded.Should().BeFalse();
+        rules.PrimaryTax!.CombinedRate.Should().Be(Percentage.FromPercent(6.25m));
     }
 
     // ----------------------------------------------------------- the fixture --
@@ -178,7 +180,8 @@ public sealed class TaxBandTests
     {
         // Driven through the engine rather than a helper, so what is asserted is
         // what a deal would actually be priced at.
-        var rules = RuleSet(OklahomaUsed) with { Rounding = rounding, IsApproved = true };
+        var rules = WithTax(RuleSet(OklahomaUsed), tax => tax with { Rounding = rounding })
+            with { IsApproved = true };
 
         var input = new DealInput
         {
@@ -200,7 +203,7 @@ public sealed class TaxBandTests
                     Money.Zero),
             };
 
-            rules = rules with { TradeInCredit = TradeInCreditPolicy.Full };
+            rules = WithTax(rules, tax => tax with { TradeInCredit = TradeInCreditPolicy.Full });
         }
 
         var result = DealEngine.Calculate(input, rules);
@@ -218,8 +221,22 @@ public sealed class TaxBandTests
         EffectiveFrom = new DateOnly(2025, 7, 1),
         IsApproved = false,
         SourceCitation = "68 O.S. § 2103, archived by V0015",
-        Bands = bands,
-        Rounding = TaxRounding.Dollars,
-        TradeInCredit = TradeInCreditPolicy.None,
+        Taxes =
+        [
+            new TaxComponent
+            {
+                Code = "excise",
+                Label = "Excise tax",
+                SourceCitation = "68 O.S. § 2103, archived by V0015",
+                Bands = bands,
+                LocalRate = Percentage.Zero,
+                Rounding = TaxRounding.Dollars,
+                TradeInCredit = TradeInCreditPolicy.None,
+            },
+        ],
     };
+
+    /// <summary>Changes the fixture's single tax, which is where band fields now live.</summary>
+    private static TaxRuleSet WithTax(TaxRuleSet rules, Func<TaxComponent, TaxComponent> change) =>
+        rules with { Taxes = [change(rules.Taxes[0])] };
 }
