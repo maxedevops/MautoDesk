@@ -232,11 +232,31 @@ copy it. The real rates become real when the Service Oklahoma bulletins and
   `UNVERIFIED` where the rate goes, replaced the moment the bulletins land. It
   is worth writing once, with real figures, and it interacts with the rule-set
   overlap constraint in ways that want a live database to verify.
-- **The HTTP surface.** `DealCalculationDto` still exposes one `taxableAmount`,
-  one `taxRate` and the `salesTax` total — all correct, but with no per-tax
-  split, so a frontend cannot yet show a customer two taxes. Adding it requires
-  regenerating `contracts/openapi.json` from a running API, which needs a
-  database this machine cannot start. It is a small change in the right place.
+- ~~The HTTP surface.~~ **Done**, in a follow-up, once a machine with Docker was
+  available to regenerate the contract. `DealCalculationDto` now carries
+  `taxLines`, a `TaxLineDto` per tax — code, label, base, effective rate, amount,
+  basis and citation, every amount a decimal string. The two scalars are kept
+  and now documented as the *primary* tax's, because deployed readers refer to
+  them and a blend of two bases reconciles to nothing.
+
+  Three things that came out of doing it rather than planning it:
+
+  1. **A single-tax jurisdiction gets a one-element `taxLines` too.** It would
+     have been cheaper to emit the array only where there is more than one tax.
+     That would mean a client has to know which states are multi-tax before it
+     knows which field to read, which is the same defect as the engine's, one
+     layer up.
+  2. **The breakdown is asserted on the raw JSON, not only the deserialized
+     DTO.** A nested `amount` is exactly where a JSON number slips in
+     unnoticed, because the enclosing object still looks right.
+  3. **The new integration fixture gives its two taxes different trade-in
+     treatment, and the test deal has a trade.** On a cash deal the two bases
+     coincide, so an API that collapsed them would pass. The test also records
+     what the total is *not*: 1,100.00 on that deal is not 6% of 20,000 and not
+     6% of 15,000, which is the arithmetic reason the breakdown has to exist.
+
+  Its rates are 4% and 2% — invented, and cited as invented. Still no figure
+  from any jurisdiction in any fixture.
 - **Anything from §4 or §5.** The valuation floor, the exemptions and the
   titling deadline are vendor, counsel and Deal Guardian questions, not engine
   changes.

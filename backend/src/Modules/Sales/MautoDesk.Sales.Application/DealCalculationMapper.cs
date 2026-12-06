@@ -48,6 +48,7 @@ public static class DealCalculationMapper
             calculation.TaxableAmount.ToString(),
             calculation.TaxRate.ToString(),
             calculation.SalesTax.ToString(),
+            [.. calculation.TaxLines.Select(Tax)],
             calculation.TotalFees.ToString(),
             calculation.TotalStateFees.ToString(),
             calculation.TotalProducts.ToString(),
@@ -63,6 +64,22 @@ public static class DealCalculationMapper
             calculation.Advisories,
             Convert.ToHexString(record.ContentHash));
     }
+
+    /// <summary>Maps one tax, keeping every amount a decimal string.</summary>
+    /// <remarks>
+    /// <c>Basis</c> and <c>SourceCitation</c> are passed through as null rather
+    /// than as an empty string where the engine recorded none. A caller can tell
+    /// "no citation was recorded" from "the citation is blank", and only one of
+    /// those is a gap worth chasing.
+    /// </remarks>
+    private static TaxLineDto Tax(TaxLine line) => new(
+        line.Code,
+        line.Label,
+        line.TaxableAmount.ToString(),
+        line.Rate.ToString(),
+        line.Amount.ToString(),
+        string.IsNullOrWhiteSpace(line.Basis) ? null : line.Basis,
+        string.IsNullOrWhiteSpace(line.SourceCitation) ? null : line.SourceCitation);
 
     private static CalculationStepDto Step(CalculationStep step) => new(
         step.Order,

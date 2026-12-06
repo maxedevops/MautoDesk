@@ -1969,8 +1969,41 @@ components:
         sellingPrice:    { $ref: '#/components/schemas/Money' }
         tradeAllowance:  { $ref: '#/components/schemas/Money' }
         tradePayoff:     { $ref: '#/components/schemas/Money' }
-        taxableAmount:   { $ref: '#/components/schemas/Money' }
-        salesTax:        { $ref: '#/components/schemas/Money' }
+        taxableAmount:
+          $ref: '#/components/schemas/Money'
+          description: |
+            The base the PRIMARY tax was assessed on. Where a jurisdiction levies
+            more than one tax, `taxLines` is authoritative; this is deliberately
+            not a blend, because an average of two bases reconciles to nothing.
+        salesTax:
+          $ref: '#/components/schemas/Money'
+          description: |
+            TOTAL tax: the sum of every entry in `taxLines`. In a two-tax state
+            this is excise plus motor-vehicle sales tax, not "the sales tax", and
+            dividing it by a single rate will not recover any base on the deal.
+        taxLines:
+          type: array
+          description: |
+            Every tax on the sale, one entry each, in the order the jurisdiction
+            levies them. One entry for a single-tax state; empty only where a tax
+            override replaced the computed figures outright.
+          items:
+            type: object
+            required: [code, label, taxableAmount, rate, amount]
+            properties:
+              code:            { type: string, description: 'Stable identifier, e.g. `excise`. Safe to key on.' }
+              label:           { type: string, description: What this tax is called on a contract. }
+              taxableAmount:   { $ref: '#/components/schemas/Money' }
+              rate:
+                type: string
+                description: |
+                  Decimal percent. For a graduated tax this is the EFFECTIVE rate
+                  — tax divided by base — so do not multiply it back out to
+                  re-derive the amount.
+              amount:          { $ref: '#/components/schemas/Money' }
+              # 3.1 has no `nullable`; a null-able type is a type union.
+              basis:           { type: [string, 'null'], description: Why the base is what it is. }
+              sourceCitation:  { type: [string, 'null'], description: The statute or bulletin the figures came from. }
         totalFees:       { $ref: '#/components/schemas/Money' }
         totalStateFees:  { $ref: '#/components/schemas/Money' }
         rebates:         { $ref: '#/components/schemas/Money' }
