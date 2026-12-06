@@ -68,58 +68,64 @@ public static class TaxRuleSetSerializer
 
         var strict = row.IsApproved;
 
-        // Bands first: whether a flat rate is required at all depends on whether
-        // this jurisdiction has them.
-        var bands = ReadBands(rules, strict, out var bandError);
-        if (bandError is not null)
+        // schema_version 3 names its taxes explicitly. Versions 1 and 2 described
+        // exactly one tax with the tax-shaped keys at the root of the object, so
+        // they are read as the one-element case rather than migrated — an applied
+        // migration is never edited, and those rows are still the law of their
+        // effective window.
+        var components = new List<TaxComponent>();
+
+        if (rules.ValueKind == JsonValueKind.Object
+            && rules.TryGetProperty("taxes", out var taxes)
+            && taxes.ValueKind == JsonValueKind.Array)
         {
-            return bandError;
+            var position = 0;
+
+            foreach (var tax in taxes.EnumerateArray())
+            {
+                position++;
+
+                var code = ReadString(tax, "code");
+
+                if (code is null)
+                {
+                    if (strict)
+                    {
+                        return Error.Validation(
+                            "rule_set.tax_code_missing",
+                            $"This rule set is approved but tax {position} has no 'code'. A tax "
+                            + "without one cannot be attributed on a contract, reconciled in the "
+                            + "snapshot, or told apart from the others.");
+                    }
+
+                    continue;
+                }
+
+                var component = ReadComponent(
+                    tax, strict, code, ReadString(tax, "label") ?? code, out var componentError);
+
+                if (componentError is not null)
+                {
+                    return componentError;
+                }
+
+                components.Add(component);
+            }
         }
-
-        var rounding = ReadTaxRounding(rules, strict, out var roundingError);
-        if (roundingError is not null)
+        else
         {
-            return roundingError;
-        }
+            // The pre-v3 shape. The label keeps what the engine used to print for
+            // such a row: a banded tax was an excise tax and a flat one a sales
+            // tax, which was true of every rule set written before v3.
+            var legacy = ReadComponent(
+                rules, strict, "primary", LegacyLabel(rules), out var legacyError);
 
-        // A banded jurisdiction states its rate in the bands, so stateRate must
-        // be absent rather than present-and-zero. Demanding it here would make an
-        // approved banded rule set impossible to load at all: Oklahoma's excise
-        // tax lives entirely in its bands, and requiring a flat rate beside them
-        // would be requiring the thing TaxRuleSet.BandError refuses.
-        // Read either way, but required only without bands. A banded jurisdiction
-        // states its rate in the bands, so demanding a flat rate beside them would
-        // make an approved banded rule set impossible to load at all - Oklahoma's
-        // excise tax lives entirely in its bands.
-        //
-        // It is still read when bands exist, rather than skipped: a rule set
-        // carrying both is a contradiction somebody should hear about, and
-        // ignoring the flat rate would hide it. TaxRuleSet.BandError is what
-        // refuses it, so there is one definition of that contradiction and not
-        // two.
-        var stateRate = ReadRate(rules, "stateRate", strict && bands.Count == 0, out var stateError);
+            if (legacyError is not null)
+            {
+                return legacyError;
+            }
 
-        if (bands.Count == 0 && stateError is not null)
-        {
-            return stateError;
-        }
-
-        var localRate = ReadLocalRate(rules, strict, out var localError);
-        if (localError is not null)
-        {
-            return localError;
-        }
-
-        var tradePolicy = ReadTradePolicy(rules, strict, out var tradeError);
-        if (tradeError is not null)
-        {
-            return tradeError;
-        }
-
-        var rebateTreatment = ReadRebateTreatment(rules, strict, out var rebateError);
-        if (rebateError is not null)
-        {
-            return rebateError;
+            components.Add(legacy);
         }
 
         return new TaxRuleSet
@@ -131,18 +137,111 @@ public static class TaxRuleSetSerializer
             EffectiveTo = row.EffectiveTo,
             IsApproved = row.IsApproved,
             SourceCitation = row.SourceCitation,
+            Taxes = components,
+            Fees = ReadFees(rules),
+        };
+    }
+
+    /// <summary>A pre-v3 row's tax, named the way the engine used to name it.</summary>
+    private static string LegacyLabel(JsonElement rules) =>
+        rules.ValueKind == JsonValueKind.Object
+        && rules.TryGetProperty("bands", out var bands)
+        && bands.ValueKind == JsonValueKind.Array
+        && bands.GetArrayLength() > 0
+            ? "Excise tax"
+            : "Sales tax";
+
+    /// <summary>
+    /// Reads one tax: its rate or its bands, its base rules, and its rounding.
+    /// </summary>
+    /// <remarks>
+    /// Takes the same element shape whether it came from a <c>taxes[]</c> entry or
+    /// from the root of a pre-v3 row, which is what lets one reader serve both and
+    /// keeps the leniency rules from being written twice.
+    /// </remarks>
+    private static TaxComponent ReadComponent(
+        JsonElement element, bool strict, string code, string label, out Error? error)
+    {
+        // Bands first: whether a flat rate is required at all depends on whether
+        // this tax has them.
+        var bands = ReadBands(element, strict, out error);
+        if (error is not null)
+        {
+            return Empty(code, label);
+        }
+
+        var rounding = ReadTaxRounding(element, strict, out error);
+        if (error is not null)
+        {
+            return Empty(code, label);
+        }
+
+        // Read either way, but required only without bands. A banded tax states
+        // its rate in the bands, so demanding a flat rate beside them would make
+        // an approved banded rule set impossible to load at all — Oklahoma's
+        // excise tax lives entirely in its bands.
+        //
+        // It is still read when bands exist, rather than skipped: a tax carrying
+        // both is a contradiction somebody should hear about, and ignoring the
+        // flat rate would hide it. TaxComponent.Error is what refuses it, so
+        // there is one definition of that contradiction and not two.
+        var stateRate = ReadOptionalRate(
+            element, "stateRate", strict && bands.Count == 0, out var stateError);
+
+        if (bands.Count == 0 && stateError is not null)
+        {
+            error = stateError;
+            return Empty(code, label);
+        }
+
+        var localRate = ReadLocalRate(element, strict, bands.Count > 0, out error);
+        if (error is not null)
+        {
+            return Empty(code, label);
+        }
+
+        var tradePolicy = ReadTradePolicy(element, strict, out error);
+        if (error is not null)
+        {
+            return Empty(code, label);
+        }
+
+        var rebateTreatment = ReadRebateTreatment(element, strict, out error);
+        if (error is not null)
+        {
+            return Empty(code, label);
+        }
+
+        return new TaxComponent
+        {
+            Code = code,
+            Label = label,
+            SourceCitation = ReadString(element, "sourceCitation") ?? string.Empty,
             StateRate = stateRate,
             LocalRate = localRate,
-            TradeInCredit = tradePolicy,
-            TradeInCreditCap = ReadMoney(rules, "tradeInCreditCap"),
-            RebateTreatment = rebateTreatment,
-            MaximumTax = ReadMoney(rules, "maximumTax"),
-            AccessoriesTaxable = ReadBool(rules, "accessoriesTaxable", defaultValue: true),
-            Fees = ReadFees(rules),
             Bands = bands,
+            TradeInCredit = tradePolicy,
+            TradeInCreditCap = ReadMoney(element, "tradeInCreditCap"),
+            RebateTreatment = rebateTreatment,
+            AccessoriesTaxable = ReadBool(element, "accessoriesTaxable", defaultValue: true),
+            MaximumTax = ReadMoney(element, "maximumTax"),
             Rounding = rounding,
         };
     }
+
+    /// <summary>
+    /// A placeholder returned alongside an error, never used to price anything.
+    /// </summary>
+    /// <remarks>
+    /// <c>Deserialize</c> returns the error rather than this value on every path
+    /// that produces one. It exists because the reader reports a problem through
+    /// an out parameter and still has to return something; returning a component
+    /// with no rate means that if a future caller ever ignored the error, the
+    /// component's own <see cref="TaxComponent.Error"/> would refuse the deal
+    /// rather than pricing it at zero.
+    /// </remarks>
+    private static TaxComponent Empty(string code, string label) =>
+        new() { Code = code, Label = label };
 
     /// <summary>
     /// Reads a graduated tax, where the jurisdiction levies one.
@@ -158,7 +257,7 @@ public static class TaxRuleSetSerializer
     /// <para>
     /// Shape errors — bands that do not ascend, an unbounded band that is not
     /// last — are deliberately not checked here. They belong to
-    /// <see cref="TaxRuleSet.BandError"/>, so the engine and the approval tool
+    /// <see cref="TaxComponent.Error"/>, so the engine and the approval tool
     /// apply one definition of a valid band set rather than two that can drift.
     /// </para>
     /// </remarks>
@@ -277,33 +376,70 @@ public static class TaxRuleSetSerializer
     /// approval tool will not let an UNVERIFIED field onto an approved row. The
     /// serializer's job is to read, not to adjudicate.
     /// </para>
+    /// <para>
+    /// <b>Null, not zero, when nothing says which world this is.</b> An absent
+    /// <c>localRateSource</c> on an approved flat-rate tax leaves the local
+    /// portion unknown, and <see cref="TaxComponent.Error"/> then refuses the
+    /// deal and names it. <c>"none"</c> is the way to record the opposite — that
+    /// local tax provably does not apply, which in Oklahoma is a statutory
+    /// finding (68 O.S. § 2106 and § 1355(2)) rather than a value nobody found.
+    /// </para>
     /// </remarks>
-    private static Percentage ReadLocalRate(JsonElement rules, bool strict, out Error? error)
+    private static Percentage? ReadLocalRate(
+        JsonElement rules, bool strict, bool banded, out Error? error)
     {
+        error = null;
+
         var source = ReadString(rules, "localRateSource")?.ToLowerInvariant();
-        var applies = source is "destination" or "origin";
 
-        if (!applies)
+        if (source is "destination" or "origin")
         {
-            error = null;
-            return ReadRate(rules, "localRate", strict: false, out _);
+            var sourced = ReadOptionalRate(rules, "localRate", strict, out var sourcedError);
+
+            if (sourcedError is not null)
+            {
+                error = Error.Validation(
+                    "rule_set.local_rate_missing",
+                    $"This rule set is approved and says local tax is sourced by {source}, but "
+                    + "gives no localRate to apply. Defaulting it to zero would undercharge every "
+                    + "deal in the jurisdiction, and the dealer would owe the state the "
+                    + "difference.");
+            }
+
+            return sourced;
         }
 
-        var rate = ReadRate(rules, "localRate", strict, out error);
-
-        if (error is not null)
+        if (source is "none")
         {
-            error = Error.Validation(
-                "rule_set.local_rate_missing",
-                $"This rule set is approved and says local tax is sourced by {source}, but gives "
-                + "no localRate to apply. Defaulting it to zero would undercharge every deal in "
-                + "the jurisdiction, and the dealer would owe the state the difference.");
+            // An explicit finding that local tax does not reach this sale. Zero
+            // because somebody established it, not because nothing was found.
+            return Percentage.Zero;
         }
 
-        return rate;
+        var rate = ReadOptionalRate(rules, "localRate", strict: false, out _);
+
+        if (rate is not null)
+        {
+            return rate;
+        }
+
+        // A banded tax carries no flat portion at all, so an absent local rate is
+        // the normal case rather than a gap. For a flat tax it is a gap, and on an
+        // approved row it must not be papered over with a zero.
+        return banded || !strict ? Percentage.Zero : null;
     }
 
-    private static Percentage ReadRate(
+    /// <summary>
+    /// Reads a rate, returning null where it is absent or unreadable.
+    /// </summary>
+    /// <remarks>
+    /// Null rather than zero, deliberately. A drafted tax whose structure is known
+    /// and whose figure has not yet been read from a primary source lands here, and
+    /// returning zero would turn "we have not established this" into "this tax
+    /// costs nothing" — a confident wrong figure on a signed contract, which is
+    /// the failure the whole rule-set design exists to prevent.
+    /// </remarks>
+    private static Percentage? ReadOptionalRate(
         JsonElement rules, string name, bool strict, out Error? error)
     {
         error = null;
@@ -321,7 +457,7 @@ public static class TaxRuleSetSerializer
                     "defaulting it to zero would put a confident wrong tax on a contract.");
             }
 
-            return Percentage.Zero;
+            return null;
         }
 
         var parsed = Percentage.TryParse(raw);
@@ -335,7 +471,7 @@ public static class TaxRuleSetSerializer
                     $"This rule set is approved but its '{name}' value '{raw}' is not a rate.");
             }
 
-            return Percentage.Zero;
+            return null;
         }
 
         return parsed.Value;

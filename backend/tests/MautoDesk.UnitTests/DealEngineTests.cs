@@ -181,10 +181,9 @@ public sealed class DealEngineTests
             Trade = new TradeIn(Money.FromDecimal(8_000m), Money.Zero),
         };
 
-        var rules = Rules(trade: TradeInCreditPolicy.Capped) with
-        {
-            TradeInCreditCap = Money.FromDecimal(5_000m),
-        };
+        var rules = WithTax(
+            Rules(trade: TradeInCreditPolicy.Capped),
+            tax => tax with { TradeInCreditCap = Money.FromDecimal(5_000m) });
 
         var calculation = Succeeds(input, rules);
 
@@ -321,7 +320,7 @@ public sealed class DealEngineTests
         taxed.SalesTax.Amount.Should().Be(1_060m);
         taxed.TotalSalePrice.Amount.Should().Be(22_260m);
 
-        var untaxed = Succeeds(input, Rules() with { AccessoriesTaxable = false });
+        var untaxed = Succeeds(input, WithTax(Rules(), tax => tax with { AccessoriesTaxable = false }));
         untaxed.TaxableAmount.Amount.Should().Be(20_000m);
         untaxed.SalesTax.Amount.Should().Be(1_000m);
         untaxed.TotalSalePrice.Amount.Should().Be(22_200m);
@@ -397,7 +396,7 @@ public sealed class DealEngineTests
     [Fact]
     public void A_maximum_tax_caps_the_computed_amount()
     {
-        var rules = Rules() with { MaximumTax = Money.FromDecimal(750m) };
+        var rules = WithTax(Rules(), tax => tax with { MaximumTax = Money.FromDecimal(750m) });
 
         var calculation = Succeeds(CashDeal(), rules);
 
@@ -456,7 +455,8 @@ public sealed class DealEngineTests
     public void A_financed_deal_carries_the_payment_through_to_the_snapshot()
     {
         var input = FinancedDeal() with { VehiclePrice = Money.FromDecimal(25_000m) };
-        var rules = Rules() with { StateRate = Percentage.Zero, LocalRate = Percentage.Zero };
+        var rules = WithTax(
+            Rules(), tax => tax with { StateRate = Percentage.Zero, LocalRate = Percentage.Zero });
 
         var calculation = Succeeds(input, rules);
 
@@ -646,11 +646,23 @@ public sealed class DealEngineTests
             EffectiveFrom = new DateOnly(2026, 1, 1),
             IsApproved = approved,
             SourceCitation = "Fixture only. Not a real jurisdiction, not a real rate.",
-            StateRate = Percentage.FromPercent(5m),
-            LocalRate = Percentage.Zero,
-            TradeInCredit = trade,
-            RebateTreatment = rebates,
+            Taxes =
+            [
+                new TaxComponent
+                {
+                    Code = "sales_tax",
+                    Label = "Sales tax",
+                    StateRate = Percentage.FromPercent(5m),
+                    LocalRate = Percentage.Zero,
+                    TradeInCredit = trade,
+                    RebateTreatment = rebates,
+                },
+            ],
         };
+
+    /// <summary>Changes the fixture's single tax, which is where those fields now live.</summary>
+    private static TaxRuleSet WithTax(TaxRuleSet rules, Func<TaxComponent, TaxComponent> change) =>
+        rules with { Taxes = [change(rules.Taxes[0])] };
 
     private static DealLineItem Line(
         LineItemKind kind,
